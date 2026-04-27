@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>意图分类评估与混淆分析可视化</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <style>
+        body { padding-top: 20px; background-color: #f8f9fa; }
+        .card { margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .table-responsive { max-height: 600px; overflow-y: auto; }
+        .full-text { white-space: pre-wrap; word-break: break-all; background-color: #f1f1f1; padding: 10px; border-radius: 5px; font-size: 0.9em; }
+        #drop-zone { border: 2px dashed #0d6efd; border-radius: 10px; padding: 40px; text-align: center; background-color: #e9ecef; cursor: pointer; transition: background 0.3s; }
+        #drop-zone:hover, #drop-zone.dragover { background-color: #d1e7dd; }
+        .nav-tabs { margin-bottom: 20px; }
+        .hidden { display: none !important; }
+        .stat-value { font-size: 24px; font-weight: bold; color: #0d6efd; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2 class="mb-4 text-center">评估与混淆分析可视化</h2>
+        
+        <!-- 上传区 -->
+        <div id="upload-section" class="card">
+            <div class="card-body">
+                <div id="drop-zone" onclick="document.getElementById('file-input').click()">
+                    <h4>点击或拖拽 JSON 文件到此处</h4>
+                    <p class="text-muted">支持 main.py 生成的评估分析 JSON 文件</p>
+                    <input type="file" id="file-input" accept=".json" class="hidden">
+                </div>
+            </div>
+        </div>
+
+        <!-- 结果展示区 -->
+        <div id="results-section" class="hidden">
+            <ul class="nav nav-tabs" id="myTab" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" id="summary-tab" data-bs-toggle="tab" data-bs-target="#summary" type="button" role="tab">概览</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="performance-tab" data-bs-toggle="tab" data-bs-target="#performance" type="button" role="tab">类别性能</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="matrix-tab" data-bs-toggle="tab" data-bs-target="#matrix" type="button" role="tab">混淆矩阵</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="samples-tab" data-bs-toggle="tab" data-bs-target="#samples" type="button" role="tab">误分类样本</button>
+                </li>
+            </ul>
+
+            <div class="tab-content" id="myTabContent">
+                <!-- 概览面板 -->
+                <div class="tab-pane fade show active" id="summary" role="tabpanel">
+                    <div class="row" id="summary-cards">
+                        <!-- 动态填充 -->
+                    </div>
+                    <div class="row mt-4">
+                        <div class="col-md-6">
+                            <div class="card">
+                                <div class="card-header">表现最好类别 (Top 5 F1)</div>
+                                <div class="card-body">
+                                    <table class="table table-sm">
+                                        <thead><tr><th>类别</th><th>F1 Score</th><th>准确率</th></tr></thead>
+                                        <tbody id="best-classes-body"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="card">
+                                <div class="card-header">表现最差类别 (Bottom 5 F1)</div>
+                                <div class="card-body">
+                                    <table class="table table-sm">
+                                        <thead><tr><th>类别</th><th>F1 Score</th><th>准确率</th></tr></thead>
+                                        <tbody id="worst-classes-body"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 类别性能面板 -->
+                <div class="tab-pane fade" id="performance" role="tabpanel">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="table-responsive">
+                                <table class="table table-striped table-hover align-middle">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th>真实类别</th>
+                                            <th>总样本</th>
+                                            <th>正确</th>
+                                            <th>错误</th>
+                                            <th>准确率</th>
+                                            <th>F1 Score</th>
+                                            <th>最易混淆类别 (预测类: 次数)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="performance-body"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 混淆矩阵面板 -->
+                <div class="tab-pane fade" id="matrix" role="tabpanel">
+                    <div class="card">
+                        <div class="card-body">
+                            <div id="confusion-heatmap" style="width: 100%; height: 800px;"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 误分类样本面板 -->
+                <div class="tab-pane fade" id="samples" role="tabpanel">
+                    <div class="card">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <span>详细误分类样本分析</span>
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="high-conf-toggle">
+                                <label class="form-check-label" for="high-conf-toggle">仅显示高置信度错误 (>0.8)</label>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div class="table-responsive">
+                                <table class="table table-bordered">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th width="5%">ID</th>
+                                            <th width="10%">真实类别</th>
+                                            <th width="10%">预测类别</th>
+                                            <th width="10%">置信度</th>
+                                            <th width="65%">文本内容 (包含完整文本)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="samples-body"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let reportData = null;
+        let heatmapChart = null;
+
+        // 文件拖拽与选择处理
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('dragover');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            if (e.dataTransfer.files.length) {
+                handleFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length) {
+                handleFile(e.target.files[0]);
+            }
+        });
+
+        function handleFile(file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    reportData = JSON.parse(e.target.result);
+                    renderDashboard();
+                } catch (err) {
+                    alert('文件解析失败，请确保上传的是有效的 JSON 文件！');
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function renderDashboard() {
+            document.getElementById('upload-section').classList.add('hidden');
+            document.getElementById('results-section').classList.remove('hidden');
+
+            renderSummary();
+            renderPerformance();
+            renderHeatmap();
+            renderSamples();
+        }
+
+        function renderSummary() {
+            const sum = reportData.summary;
+            const html = `
+                <div class="col-md-3"><div class="card text-center"><div class="card-body"><h5>总样本数</h5><div class="stat-value">${sum.total_samples}</div></div></div></div>
+                <div class="col-md-3"><div class="card text-center"><div class="card-body"><h5>整体准确率</h5><div class="stat-value text-success">${(sum.accuracy * 100).toFixed(2)}%</div></div></div></div>
+                <div class="col-md-3"><div class="card text-center"><div class="card-body"><h5>错误预测</h5><div class="stat-value text-danger">${sum.wrong_predictions}</div></div></div></div>
+                <div class="col-md-3"><div class="card text-center"><div class="card-body"><h5>高置信错误</h5><div class="stat-value text-warning">${sum.high_confidence_errors}</div></div></div></div>
+            `;
+            document.getElementById('summary-cards').innerHTML = html;
+
+            const renderClassList = (classes, elId) => {
+                const tbody = document.getElementById(elId);
+                tbody.innerHTML = classes.map(c => `
+                    <tr>
+                        <td><span class="badge bg-secondary">${c.class}</span></td>
+                        <td>${c.f1.toFixed(4)}</td>
+                        <td>${(c.accuracy * 100).toFixed(2)}%</td>
+                    </tr>
+                `).join('');
+            };
+
+            renderClassList(reportData.best_performing_classes, 'best-classes-body');
+            renderClassList(reportData.worst_performing_classes, 'worst-classes-body');
+        }
+
+        function renderPerformance() {
+            const tbody = document.getElementById('performance-body');
+            const classes = Object.keys(reportData.class_performance).sort((a,b) => parseInt(a)-parseInt(b));
+            
+            tbody.innerHTML = classes.map(cls => {
+                const p = reportData.class_performance[cls];
+                const confused = p.most_confused_with.map(c => 
+                    `<span class="badge bg-danger">${c.class}: ${c.count}次 (${c.percentage}%)</span>`
+                ).join(' ');
+
+                return `
+                    <tr>
+                        <td><strong>${cls}</strong></td>
+                        <td>${p.total_samples}</td>
+                        <td>${p.correct}</td>
+                        <td>${p.wrong}</td>
+                        <td>${(p.accuracy * 100).toFixed(2)}%</td>
+                        <td>${p.f1_score.toFixed(4)}</td>
+                        <td>${confused || '-'}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function renderHeatmap() {
+            // ECharts 懒加载，在标签页显示时渲染
+            const tabEl = document.querySelector('button[data-bs-target="#matrix"]');
+            tabEl.addEventListener('shown.bs.tab', function () {
+                if (heatmapChart) return;
+                
+                const matrix = reportData.confusion_matrix;
+                const classes = Object.keys(matrix).sort((a,b) => parseInt(a)-parseInt(b));
+                
+                const data = [];
+                classes.forEach((trueClass, i) => {
+                    classes.forEach((predClass, j) => {
+                        const val = matrix[trueClass][predClass] || 0;
+                        if(val > 0) {
+                            data.push([j, i, val]); // [x, y, value] => [pred, true, value]
+                        }
+                    });
+                });
+
+                heatmapChart = echarts.init(document.getElementById('confusion-heatmap'));
+                const option = {
+                    tooltip: {
+                        position: 'top',
+                        formatter: function (params) {
+                            return '真实类别: ' + classes[params.value[1]] + '<br/>预测类别: ' + classes[params.value[0]] + '<br/>数量: ' + params.value[2];
+                        }
+                    },
+                    grid: { height: '80%', top: '5%' },
+                    xAxis: {
+                        type: 'category',
+                        data: classes,
+                        splitArea: { show: true },
+                        name: '预测类别',
+                        nameLocation: 'middle',
+                        nameGap: 30
+                    },
+                    yAxis: {
+                        type: 'category',
+                        data: classes,
+                        splitArea: { show: true },
+                        name: '真实类别',
+                        nameLocation: 'middle',
+                        nameGap: 40
+                    },
+                    visualMap: {
+                        min: 0,
+                        max: Math.max(...data.map(item => item[2])),
+                        calculable: true,
+                        orient: 'horizontal',
+                        left: 'center',
+                        bottom: '0%',
+                        inRange: { color: ['#f7fbff', '#08306b'] }
+                    },
+                    series: [{
+                        name: '混淆矩阵',
+                        type: 'heatmap',
+                        data: data,
+                        label: { show: true },
+                        emphasis: {
+                            itemStyle: { shadowBlur: 10, shadowColor: 'rgba(0, 0, 0, 0.5)' }
+                        }
+                    }]
+                };
+                heatmapChart.setOption(option);
+            });
+        }
+
+        function renderSamples() {
+            const toggle = document.getElementById('high-conf-toggle');
+            const tbody = document.getElementById('samples-body');
+
+            const updateTable = () => {
+                const isHighConf = toggle.checked;
+                const source = isHighConf ? reportData.high_confidence_errors : reportData.misclassified_samples;
+                
+                tbody.innerHTML = source.map(s => `
+                    <tr>
+                        <td>${s.index}</td>
+                        <td><span class="badge bg-success">${s.true_label}</span></td>
+                        <td><span class="badge bg-danger">${s.predicted_label}</span></td>
+                        <td>${(s.confidence * 100).toFixed(1)}%</td>
+                        <td>
+                            <div class="mb-2 text-muted small">
+                                <strong>原始标签:</strong> ${s.label_raw || '-'} | 
+                                <strong>文本长度:</strong> ${s.text_length} | 
+                                <strong>对话轮次:</strong> ${s.dialogue_turns}
+                            </div>
+                            <details>
+                                <summary class="text-primary" style="cursor: pointer;">点击查看完整文本</summary>
+                                <div class="full-text mt-2">${s.full_text ? escapeHtml(s.full_text) : escapeHtml(s.text_preview)}</div>
+                            </details>
+                        </td>
+                    </tr>
+                `).join('');
+            };
+
+            toggle.addEventListener('change', updateTable);
+            updateTable();
+        }
+
+        function escapeHtml(unsafe) {
+            return unsafe
+                 .replace(/&/g, "&amp;")
+                 .replace(/</g, "&lt;")
+                 .replace(/>/g, "&gt;")
+                 .replace(/"/g, "&quot;")
+                 .replace(/'/g, "&#039;");
+        }
+    </script>
+</body>
+</html>
